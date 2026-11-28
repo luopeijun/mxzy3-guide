@@ -1,0 +1,39 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.mxzy3.guide.lite",
+  "productName": "明星志愿3存档解析",
+  "icon": "build/icon.ico",
+  "electronLanguages": ["zh-CN", "en-US"],
+  "extraMetadata": {
+    "mxzyEntry": "desktop.html"
+  },
+  "directories": {
+    "output": "release-lite"
+  },
+  "files": [
+    "dist/desktop.html",
+    "dist/favicon.ico",
+    "dist/memo-template.xlsx",
+    "dist/memo-template-sweet.xlsx",
+    "dist/assets/**/*",
+    "dist/data/case-tables.json",
+    "dist/data/guide.json",
+    "dist/data/sweet/case-tables.json",
+    "dist/data/sweet/star-roles.json",
+    "dist/data/sweet/title-meta.json",
+    "electron/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": "nsis",
+    "artifactName": "mxzy3-parser-${version}-setup.${ext}",
+    "signAndEditExecutable": false
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "language": "2052"
+  }
+}

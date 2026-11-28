@@ -10,6 +10,13 @@ const path = require('node:path');
 const distDir = path.join(__dirname, '..', 'dist');
 const configPath = () => path.join(app.getPath('userData'), 'desktop-config.json');
 
+/** 两个桌面版本共用这份主进程：完整版进网站首页，解析版进存档解析首页。
+ *  入口由 electron-builder 的 extraMetadata.mxzyEntry 在打包时写入 package.json。 */
+const PACKAGE = require('../package.json');
+const ENTRY_FILE = PACKAGE.mxzyEntry === 'index.html' ? 'index.html' : 'desktop.html';
+/** 只有解析版才有 File 菜单的存档操作与桌面存档桥。 */
+const IS_PARSER = ENTRY_FILE === 'desktop.html';
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -159,7 +166,7 @@ function registerProtocol() {
   protocol.handle('mxzy', async (request) => {
     const url = new URL(request.url);
     let pathname = decodeURIComponent(url.pathname);
-    if (!pathname || pathname === '/') pathname = '/desktop.html';
+    if (!pathname || pathname === '/') pathname = `/${ENTRY_FILE}`;
     const full = path.join(distDir, pathname);
     if (!full.startsWith(distDir)) {
       return new Response('Forbidden', { status: 403 });
@@ -216,15 +223,18 @@ function requestReload() {
 }
 
 function registerMenu() {
+  // 完整版就是网站本身，没有桌面存档桥；只给解析版挂存档菜单项。
+  const fileMenu = IS_PARSER ? [
+    { label: '打开存档…', accelerator: 'CmdOrCtrl+O', click: () => { void openSaveFromFile(); } },
+    { label: '重新载入当前存档', accelerator: 'CmdOrCtrl+R', click: () => { requestReload(); } },
+    { type: 'separator' },
+    { role: 'quit' },
+  ] : [{ role: 'quit' }];
+
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
       label: 'File',
-      submenu: [
-        { label: '打开存档…', accelerator: 'CmdOrCtrl+O', click: () => { void openSaveFromFile(); } },
-        { label: '重新载入当前存档', accelerator: 'CmdOrCtrl+R', click: () => { requestReload(); } },
-        { type: 'separator' },
-        { role: 'quit' },
-      ],
+      submenu: fileMenu,
     },
     {
       label: 'Edit',
@@ -309,7 +319,7 @@ async function createWindow() {
     height: 900,
     minWidth: 1024,
     minHeight: 680,
-    title: '明星志愿3 攻略助手 · 桌面版',
+    title: IS_PARSER ? '明星志愿3 · 存档解析' : '明星志愿3 · 攻略助手',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -322,7 +332,7 @@ async function createWindow() {
   if (devUrl) {
     await mainWindow.loadURL(devUrl);
   } else {
-    await mainWindow.loadURL('mxzy://local/desktop.html#/home');
+    await mainWindow.loadURL(`mxzy://local/${ENTRY_FILE}`);
   }
 
   mainWindow.on('closed', () => {

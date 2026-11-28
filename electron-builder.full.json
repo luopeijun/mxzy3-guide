@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.mxzy3.guide.full",
+  "productName": "明星志愿3攻略助手",
+  "icon": "build/icon.ico",
+  "electronLanguages": ["zh-CN", "en-US"],
+  "extraMetadata": {
+    "mxzyEntry": "index.html"
+  },
+  "directories": {
+    "output": "release-full"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": "nsis",
+    "artifactName": "mxzy3-guide-full-${version}-setup.${ext}",
+    "signAndEditExecutable": false
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "language": "2052"
+  }
+}

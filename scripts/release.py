@@ -4,8 +4,9 @@
 前置步骤仍由人手动完成：改版本号、打包、打 annotated tag（中文要点）、push main + tag。
 本脚本不 bump 版本、不打包、不 push、不删改远端资产，只做：
 
-  读版本 → 校验 tag / zip → 创建 release → 上传 zip → 回读核验
+  读版本 → 校验 tag / 四个资产 → 创建 release → 上传资产 → 回读核验
 
+发布四个资产：完整版与解析版各一份 setup.exe + 免安装 zip。
 Release 正文直接取 annotated tag 的 message（中文要点真源），脚本不自拟文案。
 token 走 `git credential fill`，不落盘、不打印。全程幂等：release / 资产已存在就跳过。
 
@@ -108,10 +109,16 @@ def main() -> int:
 
     version = current_version()
     tag = args.tag or f'v{version}'
-    ver = tag[1:] if tag.startswith('v') else tag
-    zip_path = ROOT / 'release' / f'mxzy3-desktop-{ver}-win-x64.zip'
 
-    # 前置校验：tag 必须存在且是 annotated（正文真源），zip 必须在本地
+    # 四个资产：完整版 / 解析版各一份 setup.exe + 免安装 zip。
+    assets = [
+        (ROOT / 'release-full' / f'mxzy3-guide-full-{version}-setup.exe', 'application/octet-stream'),
+        (ROOT / 'release-full' / f'mxzy3-guide-full-{version}-win-x64.zip', 'application/zip'),
+        (ROOT / 'release-lite' / f'mxzy3-parser-{version}-setup.exe', 'application/octet-stream'),
+        (ROOT / 'release-lite' / f'mxzy3-parser-{version}-win-x64.zip', 'application/zip'),
+    ]
+
+    # 前置校验：tag 必须存在且是 annotated（正文真源），四个资产必须在本地
     git('rev-parse', '-q', '--verify', f'refs/tags/{tag}')
     if git('cat-file', '-t', f'refs/tags/{tag}') != 'tag':
         raise ReleaseError(f'{tag} 不是 annotated tag，请重新打标（release 正文取自 tag message）')
@@ -120,12 +127,15 @@ def main() -> int:
         raise ReleaseError(f'{tag} 的 message 为空，请先写中文要点')
     if not git('ls-remote', '--tags', 'origin', f'refs/tags/{tag}'):
         raise ReleaseError(f'远端还没有 {tag}，请先 git push origin {tag}')
-    if not zip_path.is_file():
-        raise ReleaseError(f'找不到 {zip_path}，请先重新打包桌面版')
+    for path, _content_type in assets:
+        if not path.is_file():
+            raise ReleaseError(f'找不到 {path}，请先重新打包两个桌面版本')
 
     print(f'版本     {version}')
     print(f'标签     {tag}')
-    print(f'资产     {zip_path.relative_to(ROOT)} ({zip_path.stat().st_size} bytes)')
+    print('资产：')
+    for path, _content_type in assets:
+        print(f'  {path.relative_to(ROOT)} ({path.stat().st_size} bytes)')
     print(f'正文来源 {tag} 的 annotated tag message')
     print('正文预览：')
     for line in body.splitlines()[:6]:
@@ -152,19 +162,20 @@ def main() -> int:
     else:
         print(f'复用已有 Release {release["html_url"]}')
 
-    assets = {asset['name']: asset for asset in release.get('assets', [])}
-    existing = assets.get(zip_path.name)
-    if existing:
-        print(f'资产已存在，跳过上传：{zip_path.name} ({existing["size"]} bytes)')
-        if existing['size'] != zip_path.stat().st_size:
-            print('警告：本地 zip 与远端资产大小不一致；脚本不覆盖，如需替换请手动删资产后重跑')
-    else:
-        print(f'上传 {zip_path.name} …')
-        _status, asset = api(
-            f'{UPLOADS}/repos/{REPO}/releases/{release["id"]}/assets?name={zip_path.name}',
-            zip_path.read_bytes(), content_type='application/zip', method='POST',
-        )
-        print(f'已上传 {asset["name"]} ({asset["size"]} bytes)')
+    remote_assets = {asset['name']: asset for asset in release.get('assets', [])}
+    for path, content_type in assets:
+        existing = remote_assets.get(path.name)
+        if existing:
+            print(f'资产已存在，跳过上传：{path.name} ({existing["size"]} bytes)')
+            if existing['size'] != path.stat().st_size:
+                print(f'警告：本地 {path.name} 与远端资产大小不一致；脚本不覆盖，如需替换请手动删资产后重跑')
+        else:
+            print(f'上传 {path.name} …')
+            _status, asset = api(
+                f'{UPLOADS}/repos/{REPO}/releases/{release["id"]}/assets?name={path.name}',
+                path.read_bytes(), content_type=content_type, method='POST',
+            )
+            print(f'已上传 {asset["name"]} ({asset["size"]} bytes)')
 
     # 回读核验
     _status, final = api(f'{API}/repos/{REPO}/releases/tags/{tag}', token, timeout=60)
