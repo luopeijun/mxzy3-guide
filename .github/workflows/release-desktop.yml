@@ -1,0 +1,70 @@
+name: Build desktop releases
+
+# 打 tag 或手动触发：打包两版桌面应用，上传为草稿 Release。
+# 草稿不对外可见，需要人工在 GitHub 上审核后点 Publish release。
+# 正式发布后如需转正，仍用 scripts/release.py --promote 在本地处理正文/资产。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - run: npm ci
+
+      # signAndEditExecutable=false 会跳过 rcedit；图标注入脚本从
+      # node_modules/rcedit/bin/rcedit.exe 取工具（已列为 devDependency）。
+      - name: Verify rcedit available
+        run: node -e "const fs=require('fs'); const p='node_modules/rcedit/bin/rcedit.exe'; if(!fs.existsSync(p)) throw new Error('missing '+p); console.log('rcedit ok:', p)"
+
+      - name: Build both editions
+        run: npm run package:desktop
+
+      - name: Confirm four artifacts
+        shell: bash
+        run: |
+          set -e
+          ls -lh release-full/*.zip release-full/*setup.exe release-lite/*.zip release-lite/*setup.exe
+          test -f release-full/win-unpacked/明星志愿3攻略助手.exe
+          test -f release-lite/win-unpacked/明星志愿3存档解析.exe
+
+      - name: Resolve draft tag
+        id: drafttag
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            version=$(python -c "import json; print(json.load(open('package.json'))['version'])")
+            echo "tag=v${version}-ci-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload to draft release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/release.py --draft --tag "${{ steps.drafttag.outputs.tag }}"
