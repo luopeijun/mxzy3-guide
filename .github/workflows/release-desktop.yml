@@ -19,6 +19,10 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Windows runner 默认控制台是 cp1252，打印中文路径会 UnicodeEncodeError
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
         with:
