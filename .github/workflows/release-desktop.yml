@@ -66,9 +66,19 @@ jobs:
             echo "tag=v${version}-ci-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload to draft release
+      - name: Upload to draft release via gh CLI
         shell: bash
         env:
-          RELEASE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python scripts/release.py --draft --tag "${{ steps.drafttag.outputs.tag }}"
+          set -e
+          TAG="${{ steps.drafttag.outputs.tag }}"
+          gh release create "$TAG" \
+            release-full/mxzy3-guide-full-*-setup.exe \
+            release-full/mxzy3-guide-full-*-win-x64.zip \
+            release-lite/mxzy3-parser-*-setup.exe \
+            release-lite/mxzy3-parser-*-win-x64.zip \
+            --title "$TAG" \
+            --notes "CI 打包验证用草稿，非对外发布。" \
+            --draft
+          echo "草稿 Release 已创建：$TAG"
