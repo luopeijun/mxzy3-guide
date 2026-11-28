@@ -63,8 +63,8 @@ def current_version() -> str:
 
 
 def credential_token() -> str:
-    # CI 环境（GitHub Actions）直接注入 GITHUB_TOKEN，无需本机凭据管理器
-    env_token = os.environ.get('GITHUB_TOKEN', '').strip()
+    # CI 环境（GitHub Actions）用自定义变量名，避免与系统保留的 GITHUB_TOKEN 冲突
+    env_token = os.environ.get('RELEASE_TOKEN', '').strip()
     if env_token:
         return env_token
     proc = subprocess.run(

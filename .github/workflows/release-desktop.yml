@@ -69,6 +69,6 @@ jobs:
       - name: Upload to draft release
         shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python scripts/release.py --draft --tag "${{ steps.drafttag.outputs.tag }}"
