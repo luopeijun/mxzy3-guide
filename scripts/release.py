@@ -15,16 +15,14 @@ token 走 `git credential fill`，不落盘、不打印。全程幂等：release
   python scripts/release.py             # 正式发布
   python scripts/release.py --tag v1.18.0
   python scripts/release.py --promote --body-file release-body.txt  # 转正旧 release
-  python scripts/release.py --draft --tag v1.18.0-ci-1              # 草稿（CI 验证用）
 
-CI（GitHub Actions）通过 GITHUB_TOKEN 环境变量取 token，无需本机凭据管理器；
-草稿模式放宽 tag 校验，允许用 workflow_dispatch 生成的临时 tag。
+CI 打包由 .github/workflows/release-desktop.yml 负责（打 tag 自动产出草稿 Release），
+上传走 gh CLI；本脚本只用于本地手动发布 / 转正。
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import time
@@ -52,21 +50,12 @@ def git(*args: str) -> str:
     return proc.stdout.strip()
 
 
-def git_ok(*args: str) -> bool:
-    proc = subprocess.run(['git', *args], cwd=ROOT, check=False, capture_output=True, text=True)
-    return proc.returncode == 0
-
-
 def current_version() -> str:
     data = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))
     return data['version']
 
 
 def credential_token() -> str:
-    # CI 环境（GitHub Actions）用自定义变量名，避免与系统保留的 GITHUB_TOKEN 冲突
-    env_token = os.environ.get('RELEASE_TOKEN', '').strip()
-    if env_token:
-        return env_token
     proc = subprocess.run(
         ['git', 'credential', 'fill'],
         input='protocol=https\nhost=github.com\n\n',
@@ -161,11 +150,8 @@ def main() -> int:
     parser.add_argument('--promote', action='store_true', help='把已有 release 转正：关 prerelease + 替换正文 + 删非本次资产')
     parser.add_argument('--body', default=None, help='转正时替换正文；不传则用 tag message')
     parser.add_argument('--body-file', default=None, help='转正时从 UTF-8 文件读取正文（优先于 --body）')
-    parser.add_argument('--draft', action='store_true', help='创建草稿 Release（CI 验证用，不对外可见）')
     args = parser.parse_args()
 
-    if args.draft and args.promote:
-        raise ReleaseError('--draft 与 --promote 不能同时使用')
     version = current_version()
     tag = args.tag or f'v{version}'
 
@@ -177,17 +163,13 @@ def main() -> int:
         (ROOT / 'release-lite' / f'mxzy3-parser-{version}-win-x64.zip', 'application/zip'),
     ]
 
-    # 前置校验：tag 必须存在且是 annotated（正文真源），四个资产必须在本地。
-    # 草稿模式（CI 验证）放宽：tag 可以不存在、正文用 --body 或固定占位。
-    tag_exists = git_ok('rev-parse', '-q', '--verify', f'refs/tags/{tag}')
-    if not args.draft:
-        if not tag_exists:
-            raise ReleaseError(f'找不到 tag {tag}，请先打 annotated tag')
-        if git('cat-file', '-t', f'refs/tags/{tag}') != 'tag':
-            raise ReleaseError(f'{tag} 不是 annotated tag，请重新打标（release 正文取自 tag message）')
-        if not git('ls-remote', '--tags', 'origin', f'refs/tags/{tag}'):
-            raise ReleaseError(f'远端还没有 {tag}，请先 git push origin {tag}')
-    tag_body = git('for-each-ref', f'refs/tags/{tag}', '--format=%(contents)') if tag_exists else ''
+    # 前置校验：tag 必须存在且是 annotated（正文真源），四个资产必须在本地
+    git('rev-parse', '-q', '--verify', f'refs/tags/{tag}')
+    if git('cat-file', '-t', f'refs/tags/{tag}') != 'tag':
+        raise ReleaseError(f'{tag} 不是 annotated tag，请重新打标（release 正文取自 tag message）')
+    if not git('ls-remote', '--tags', 'origin', f'refs/tags/{tag}'):
+        raise ReleaseError(f'远端还没有 {tag}，请先 git push origin {tag}')
+    tag_body = git('for-each-ref', f'refs/tags/{tag}', '--format=%(contents)')
 
     # 转正时正文可由 --body / --body-file 覆盖（old tag message 描述的是旧功能）；
     # 正常发布仍以 tag message 为真源，脚本不自拟文案。
@@ -199,14 +181,9 @@ def main() -> int:
     else:
         body = args.body if args.body is not None else tag_body
         body_source = '--body 参数' if args.body is not None else f'{tag} 的 annotated tag message'
-    if not body.strip():
-        body = 'CI 打包验证用草稿，非对外发布。'
-        body_source = '内置占位文案'
 
     print(f'版本     {version}')
     print(f'标签     {tag}')
-    if args.draft:
-        print('模式     草稿 Release（CI 验证用）')
     if args.promote:
         print('模式     转正（关闭 prerelease + 替换正文 + 删除非本次资产）')
     print('资产：')
@@ -231,12 +208,12 @@ def main() -> int:
                 'tag_name': tag,
                 'name': tag,
                 'body': body,
-                'draft': args.draft,
-                'prerelease': not args.draft,
+                'draft': False,
+                'prerelease': True,
             },
             method='POST',
         )
-        print(f'已创建 {"草稿 " if args.draft else ""}Release {release["html_url"]}')
+        print(f'已创建 Release {release["html_url"]}')
     else:
         print(f'复用已有 Release {release["html_url"]}')
 

@@ -168,8 +168,9 @@
 - **回归**：`scripts/cdp_desktop.mjs`（18 项，连调试端口验证独立入口无其它页签、自定义协议加载内置表、文件桥注入、真实 IPC 读档后渲染游戏时间与通告表格，以及 File 菜单打开存档桥、打开后顶栏显示来源与文件名、走同一解析通道渲染、`requestReload` 重读的是菜单打开的文件而非目录档位）。启动：`env -u ELECTRON_RUN_AS_NODE MXZY_DESKTOP_DEBUG=9223 electron .`，再 `MXZY_DESKTOP_DEBUG=9223 node scripts/cdp_desktop.mjs`。本环境 GUI 窗口十几秒会被回收，CDP 要和启动写在同一条命令里跑完。
 - **打包**：两套配置 `electron-builder.full.json` / `electron-builder.lite.json`（都 `signAndEditExecutable: false`，个人项目无签名证书，跳过 rcedit/签名）。`npm run package:lite` 产出到 `release-lite/`，`npm run package:full` 到 `release-full/`，`npm run package:desktop` 两个都打。**每个版本各出两个资产**：NSIS 的 `setup.exe`（`mxzy3-guide-full-*` / `mxzy3-parser-*`）+ 免安装 zip（`scripts/pack_zip.py` 把 `win-unpacked/` 压成 zip，排除 electron-builder 复制出的 `mxzy3-desktop.exe`，顶层就是主 exe 与 `resources/app.asar`）。两个版本都注入 `build/icon.ico`（由 `public/favicon.ico` 放大生成的 256px「明3 3in1」logo）。
   - **本环境打包注意**：Vite 默认清空 `dist` 与 electron-builder 裁剪 locale 都会触发 WorkBuddy 的批量删除守卫。构建脚本已用 `--emptyOutDir false` 绕开前者（旧产物残留无害）；打包时在本条命令临时加 `CODEBUDDY_SAFE_DELETE_BULK_THRESHOLD=1000` 绕开后者。这是环境守卫，不要固化进项目脚本。用户机器上不受影响。
-  - **发布 Release**：`python scripts/release.py --dry-run` 校验四个资产都在本地（两个版本各 setup.exe + zip）、tag 已打且 push、annotated tag message 作为正文，再 `python scripts/release.py` 正式发布。脚本只做 Release 段：创建 release + 上传四个资产 + 回读核验；bump / 打包 / 打 tag / push 仍手动。token 走 `git credential fill`，不落盘；幂等可重跑。沿用 release 名与 tag 同名、prerelease。
-  - **应用图标注入**：`signAndEditExecutable: false` 会连 rcedit 一起跳过，exe 里保留 Electron 默认图标。`package:full` / `package:lite` 在 electron-builder 之后接 `node scripts/inject_desktop_icon.mjs <输出目录>`，用缓存里的 `rcedit-x64.exe` 把 `build/icon.ico` 注入对应 `win-unpacked/*.exe`。改 logo 后重新打包会自动注入；只重压 zip 时记得先跑注入。
+  - **发布 Release（本地）**：`python scripts/release.py --dry-run` 校验四个资产都在本地（两个版本各 setup.exe + zip）、tag 已打且 push、annotated tag message 作为正文，再 `python scripts/release.py` 正式发布。脚本只做 Release 段：创建 release + 上传四个资产 + 回读核验；bump / 打包 / 打 tag / push 仍手动。token 走 `git credential fill`，不落盘；幂等可重跑。沿用 release 名与 tag 同名、prerelease。旧 release 要转正（关 prerelease + 换正文 + 删非本次资产）用 `python scripts/release.py --promote --body-file <正文文件>`。
+  - **CI 自动打包**：`.github/workflows/release-desktop.yml` 在推 `v*` tag 或手动 `workflow_dispatch` 时于 `windows-latest` 跑 `npm ci` + `npm run package:desktop`，用 `gh release create --draft` 把四个资产传到一个草稿 Release，人工审核后再发布。草稿 tag：tag 事件用 `GITHUB_REF_NAME`，手动触发用 `v<version>-ci-<run number>`。两套 builder 配 `publish: null` 阻止 electron-builder 因检测到 tag 自行发布；job 级 `PYTHONIOENCODING=utf-8` 防止 `pack_zip.py` 打印中文路径时 cp1252 报错。上传必须走 `gh` CLI——Python 脚本读 CI 注入的 token 会 Bad credentials（本机 `git credential fill` 正常）。
+  - **应用图标注入**：`signAndEditExecutable: false` 会连 rcedit 一起跳过，exe 里保留 Electron 默认图标。`package:full` / `package:lite` 在 electron-builder 之后接 `node scripts/inject_desktop_icon.mjs <输出目录>`，依次找 winCodeSign 缓存与 `node_modules/rcedit/bin/rcedit.exe` 把 `build/icon.ico` 注入对应 `win-unpacked/*.exe`。`rcedit` 是 devDependency，保证 CI 全新环境也有工具。改 logo 后重新打包会自动注入；只重压 zip 时记得先跑注入。
 - **未决**：游戏何时写盘（自动存档触发时机）未实测——当前游戏没运行，留待开游戏时盯 `Save2/Auto.sa2` 修改时间。自动跟随本身只要游戏写盘就会触发。
 
 ## 体量统计口径
@@ -371,7 +372,8 @@ scripts/test_cg_node_links.py  CG → 事件 / 页面映射回归测试
 scripts/test_image_thumbs.py 缩略图产物完整性回归测试（4 项）
 scripts/cdp_*.mjs            浏览器端到端验证脚本
 scripts/cdp_desktop.mjs      Electron 解析版端到端验证（18 项）
-scripts/release.py           发布 Release：校验并上传两个版本的四个资产
+scripts/release.py           本地发布 / 转正 Release：校验并上传两个版本的四个资产
+.github/workflows/release-desktop.yml  打 tag 自动打包两版并上传草稿 Release（gh CLI）
 scripts/pack_zip.py          把 win-unpacked 压成免安装 zip
 scripts/inject_desktop_icon.mjs 打包后向 exe 注入应用图标
 electron-builder.full.json   完整版打包配置（index.html 入口）
