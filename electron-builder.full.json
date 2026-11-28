@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
   "appId": "com.mxzy3.guide.full",
   "productName": "明星志愿3攻略助手",
-  "publish": "never",
+  "publish": null,
   "icon": "build/icon.ico",
   "electronLanguages": ["zh-CN", "en-US"],
   "extraMetadata": {
