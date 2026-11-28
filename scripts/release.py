@@ -21,6 +21,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -84,7 +85,8 @@ def api(url: str, token: str, *, payload=None, content_type='application/json',
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, json.loads(resp.read().decode('utf-8'))
+            raw = resp.read().decode('utf-8')
+            return resp.status, json.loads(raw) if raw.strip() else None
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode('utf-8', 'replace')[:400]
         raise ReleaseError(f'GitHub API {exc.code} {exc.reason}: {detail}') from None
@@ -101,10 +103,49 @@ def find_release(tag: str, token: str):
         raise
 
 
+def promote_release(release_id: int, token: str, body: str) -> None:
+    """把已有 release 转正：关掉 prerelease，替换正文。"""
+    api(
+        f'{API}/repos/{REPO}/releases/{release_id}',
+        token,
+        payload={'prerelease': False, 'body': body},
+        method='PATCH',
+    )
+
+
+def delete_asset(asset_id: int, token: str) -> None:
+    api(f'{API}/repos/{REPO}/releases/assets/{asset_id}', token, method='DELETE')
+
+
+def upload_asset(release_id: int, token: str, path: Path, content_type: str, *, retries: int = 5):
+    """大文件上传偶发被重置，带退避重试。"""
+    url = f'{UPLOADS}/repos/{REPO}/releases/{release_id}/assets?name={path.name}'
+    data = path.read_bytes()
+    last_exc = None
+    for attempt in range(1, retries + 1):
+        try:
+            _status, asset = api(
+                url, token, payload=data,
+                content_type=content_type, method='POST', timeout=600,
+            )
+            return asset
+        except (ReleaseError, urllib.error.URLError, ConnectionError) as exc:
+            last_exc = exc
+            if '422' in str(exc):
+                raise  # 重名等，重试无意义
+            print(f'  上传失败（第 {attempt}/{retries} 次）：{str(exc)[:120]}')
+            if attempt < retries:
+                time.sleep(3 * attempt)
+    raise last_exc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='发布桌面版到 GitHub Release')
     parser.add_argument('--dry-run', action='store_true', help='只校验并打印计划，不碰远端')
     parser.add_argument('--tag', default=None, help='默认取 package.json 版本对应的 v 标签')
+    parser.add_argument('--promote', action='store_true', help='把已有 release 转正：关 prerelease + 替换正文 + 删非本次资产')
+    parser.add_argument('--body', default=None, help='转正时替换正文；不传则用 tag message')
+    parser.add_argument('--body-file', default=None, help='转正时从 UTF-8 文件读取正文（优先于 --body）')
     args = parser.parse_args()
 
     version = current_version()
@@ -122,8 +163,8 @@ def main() -> int:
     git('rev-parse', '-q', '--verify', f'refs/tags/{tag}')
     if git('cat-file', '-t', f'refs/tags/{tag}') != 'tag':
         raise ReleaseError(f'{tag} 不是 annotated tag，请重新打标（release 正文取自 tag message）')
-    body = git('for-each-ref', f'refs/tags/{tag}', '--format=%(contents)')
-    if not body.strip():
+    tag_body = git('for-each-ref', f'refs/tags/{tag}', '--format=%(contents)')
+    if not tag_body.strip():
         raise ReleaseError(f'{tag} 的 message 为空，请先写中文要点')
     if not git('ls-remote', '--tags', 'origin', f'refs/tags/{tag}'):
         raise ReleaseError(f'远端还没有 {tag}，请先 git push origin {tag}')
@@ -131,12 +172,25 @@ def main() -> int:
         if not path.is_file():
             raise ReleaseError(f'找不到 {path}，请先重新打包两个桌面版本')
 
+    # 转正时正文可由 --body / --body-file 覆盖（old tag message 描述的是旧功能）；
+    # 正常发布仍以 tag message 为真源，脚本不自拟文案。
+    if args.body_file:
+        body = (ROOT / args.body_file).read_text(encoding='utf-8').strip()
+        if not body:
+            raise ReleaseError(f'正文文件 {args.body_file} 为空')
+        body_source = args.body_file
+    else:
+        body = args.body if args.body is not None else tag_body
+        body_source = '--body 参数' if args.body is not None else f'{tag} 的 annotated tag message'
+
     print(f'版本     {version}')
     print(f'标签     {tag}')
+    if args.promote:
+        print('模式     转正（关闭 prerelease + 替换正文 + 删除非本次资产）')
     print('资产：')
     for path, _content_type in assets:
         print(f'  {path.relative_to(ROOT)} ({path.stat().st_size} bytes)')
-    print(f'正文来源 {tag} 的 annotated tag message')
+    print(f'正文来源 {body_source}')
     print('正文预览：')
     for line in body.splitlines()[:6]:
         print(f'  {line}')
@@ -146,6 +200,8 @@ def main() -> int:
 
     token = credential_token()
     release = find_release(tag, token)
+    if args.promote and release is None:
+        raise ReleaseError(f'{tag} 的 Release 不存在，转正模式要求 release 已存在')
     if release is None:
         _status, release = api(
             f'{API}/repos/{REPO}/releases',
@@ -163,6 +219,7 @@ def main() -> int:
         print(f'复用已有 Release {release["html_url"]}')
 
     remote_assets = {asset['name']: asset for asset in release.get('assets', [])}
+    keep_names = {path.name for path, _ in assets}
     for path, content_type in assets:
         existing = remote_assets.get(path.name)
         if existing:
@@ -171,11 +228,18 @@ def main() -> int:
                 print(f'警告：本地 {path.name} 与远端资产大小不一致；脚本不覆盖，如需替换请手动删资产后重跑')
         else:
             print(f'上传 {path.name} …')
-            _status, asset = api(
-                f'{UPLOADS}/repos/{REPO}/releases/{release["id"]}/assets?name={path.name}',
-                path.read_bytes(), content_type=content_type, method='POST',
-            )
+            asset = upload_asset(release['id'], token, path, content_type)
             print(f'已上传 {asset["name"]} ({asset["size"]} bytes)')
+
+    if args.promote:
+        for name, asset in remote_assets.items():
+            if name not in keep_names:
+                print(f'删除非本次资产 {name} …')
+                delete_asset(asset['id'], token)
+                print(f'已删除 {name}')
+        print(f'转正 Release：关闭 prerelease + 替换正文 …')
+        promote_release(release['id'], token, body)
+        print('已转正')
 
     # 回读核验
     _status, final = api(f'{API}/repos/{REPO}/releases/tags/{tag}', token, timeout=60)
