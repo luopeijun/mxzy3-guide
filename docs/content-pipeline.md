@@ -154,7 +154,7 @@
 桌面版打包成两个独立应用，共用一份源码和一份 `dist`，只在打包配置与启动入口上分叉：
 
 - **完整版**（`明星志愿3攻略助手`，appId `com.mxzy3.guide.full`）：启动加载 `index.html`，就是 Web 站的完整复制，两个游戏的攻略、通告、事件追踪、CG 图鉴、存档解析都在里面。打包收 `dist/**/*` 全部资源。
-- **解析版**（`明星志愿3存档解析`，appId `com.mxzy3.guide.lite`）：启动加载 `desktop.html#/home`，只挂选游戏 + 两个存档解析，不渲染攻略页签。打包只收解析必需的资源（`case-tables.json` / `guide.json` / 甜站三张表 / 两份 xlsx 模板 / 全部 assets），**不带 `images/`**（解析页不引用图片）与通告、CG、攻略正文数据，比完整版小一截。
+- **解析版**（`明星志愿3存档解析`，appId `com.mxzy3.guide.lite`）：启动加载 `desktop.html#/home`，只挂选游戏 + 两个存档解析，不渲染攻略页签。打包只收解析页真正会读的资源：两份 `case-tables.json`、`guide.json`、主站 `selfmade.json` / `specials.json`、甜站 `star-roles.json` / `title-meta.json` / `selfmade.json`、两份 xlsx 模板、全部 assets，以及浮窗拖动用的 `six-notice-mascot.png`。**不带 `images/`、通告、CG、攻略正文数据**，比完整版小一截。漏掉 `selfmade.json` 或吉祥物会让两站解析页的浮窗报 HTTP 404 / 图片裂开。
 
 两个版本 appId 不同，安装版可并存、设置各存各的。启动入口由 `electron-builder.*.json` 的 `extraMetadata.mxzyEntry` 写进打包后的 `package.json`，`electron/main.cjs` 读它决定加载哪个 HTML 与是否挂存档菜单；`IS_PARSER` 为真才注册 File 的打开 / 重新载入存档项。两个版本都限量语言包到 zh-CN 与 en-US（`electronLanguages`），避免 55 个 locale 白占体积。
 

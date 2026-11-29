@@ -19,9 +19,13 @@
     "dist/assets/**/*",
     "dist/data/case-tables.json",
     "dist/data/guide.json",
+    "dist/data/selfmade.json",
+    "dist/data/specials.json",
     "dist/data/sweet/case-tables.json",
+    "dist/data/sweet/selfmade.json",
     "dist/data/sweet/star-roles.json",
     "dist/data/sweet/title-meta.json",
+    "dist/six-notice-mascot.png",
     "electron/**/*",
     "package.json"
   ],
