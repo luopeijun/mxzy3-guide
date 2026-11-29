@@ -1,7 +1,7 @@
 {
   "name": "mxzy3-guide",
   "private": true,
-  "version": "1.18.0",
+  "version": "1.18.1",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
